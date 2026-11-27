@@ -9,6 +9,7 @@ A local, read-only dashboard for a team's GitHub work. It brings Issues, Project
 
 - See priorities, review requests, failing checks, and current team work across repositories.
 - Open **My work** for your assignments, or switch to another configured team member.
+- Open **History** to see who worked on which projects and problems each week. Commits and reviews are grouped by topic; expand a topic for its evidence.
 - Search and filter issues, PRs, and optional tickets; read release notes on a timeline.
 - Compare weekly issue, merge, release, and ticket activity in **Statistics**.
 - Follow observed changes through the notification bell and a checklist since your last visit.
@@ -36,6 +37,8 @@ cp config.example.yml config.yml
 ```
 
 Open [http://127.0.0.1:7777](http://127.0.0.1:7777). The first sync runs in the background. `start.sh` creates a virtual environment and installs dependencies. Keep the terminal open; `Ctrl+C` stops the app. Run `./start.sh` again after changing `config.yml`; it restarts this checkout's app.
+
+`./start.sh` uses the Waitress production WSGI server with four request threads in one process. This keeps background syncs, integration locks, and browser sessions shared. `./start-dev.sh` uses the previous Flask development server. Either script restarts this checkout's running server, including when switching between development and production. Both default to `127.0.0.1:7777`; override the address with `HOST` and `PORT`, for example `PORT=8765 ./start.sh`.
 
 If you enabled OTRS or Zabbix, open **Settings → Accounts** and enter each account. The app verifies and saves it encrypted for future starts. GitHub works while those accounts are still missing.
 
@@ -139,7 +142,7 @@ Back up both account files together. If the key is lost or storage is damaged, r
 - Need attention reflects the latest synced state: resolved conditions disappear after a successful sync and showing the updated view. Since your last visit is a separate history checklist; mark items done there without changing GitHub.
 - The notification bell reports observed GitHub changes and changes in configured OTRS attention queues. Browser alerts are optional and work while the tab is open.
 - DevCockpit has no user login and binds to localhost by default. Do not expose it without access control.
-- `config.yml` and `instance/` are ignored by Git. The SQLite database is a local cache.
+- `config.yml` and `instance/` are ignored by Git. SQLite stores both replaceable caches and durable personal History; back up `instance/cockpit.sqlite` to retain your weekly records.
 
 See the [configuration and feature guide](docs/guide.md) for Project mapping, permissions, views, and troubleshooting.
 

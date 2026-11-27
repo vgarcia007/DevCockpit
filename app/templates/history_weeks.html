@@ -1,0 +1,19 @@
+{% from 'ui.html' import avatar %}
+{% for week in weeks %}
+<section class="work-section history-week" aria-labelledby="week-{{ week.start }}">
+  <header><h2 id="week-{{ week.start }}">{{ week.title }} <span>{{ week.start.strftime('%d %b %Y') }} – {{ week.end.strftime('%d %b %Y') }}</span></h2></header>
+  {% for member in week.members %}
+  <section class="history-member" aria-label="{{ member.name }}">
+    <h3>{{ avatar(member.login, avatars|default({})) }}<span>{{ member.name }}</span><small>@{{ member.login }}</small></h3>
+    {% for project in member.projects %}<section class="history-project"><h4>{{ project.name }}</h4>
+      {% for topic in project.topics %}<details class="history-topic">
+        <summary><span class="history-topic-title">{{ topic.title }}</span><span class="history-activities">{{ topic.activities|join(' · ') }}{% if topic.progress %}{% if topic.activities %} · {% endif %}{{ topic.progress }}{% endif %}</span></summary>
+        {% if topic.url %}<a class="history-source-link" href="{{ topic.url }}" target="_blank" rel="noopener noreferrer">Open topic ↗</a>{% endif %}
+        <ul class="history-evidence">{% for event in topic.events %}<li><time>{{ event.date }}</time><a href="{{ event.url }}" target="_blank" rel="noopener noreferrer">{{ event.detail }}</a>{% if event.observed %}<small>Observed on an assigned task; actor unknown</small>{% endif %}</li>{% endfor %}</ul>
+      </details>{% endfor %}
+    </section>{% endfor %}
+  </section>
+  {% else %}<p class="quiet-empty">No recorded activity this week.</p>{% endfor %}
+</section>
+{% endfor %}
+{% if next_start %}<a class="btn btn-outline-secondary history-more" href="{{ url_for('history_page', person=selected, before=next_start.isoformat()) }}">Load older weeks</a>{% else %}<p class="work-note history-end">Beginning of available history.</p>{% endif %}

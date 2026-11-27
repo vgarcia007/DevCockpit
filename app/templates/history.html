@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}History · Dev-Cockpit{% endblock %}
+{% block workbar_title %}History{% endblock %}
+{% block content %}
+<div class="mode-page work-page history-page">
+  <header class="mode-intro work-intro">
+    <div><div class="eyebrow">Weekly recap</div><h1>History</h1><p>Who worked on which projects and problems?</p></div>
+    {% if people %}<form method="get" data-auto-filter><label for="history-person">Person</label><select id="history-person" name="person" class="form-select form-select-sm"><option value="" {% if not selected %}selected{% endif %}>Whole team</option>{% for option in people %}<option value="{{ option.github }}" {% if option.github|lower == selected %}selected{% endif %}>{{ option.name }} (@{{ option.github }}){% if option.github|lower == own_login|lower %} · me{% endif %}</option>{% endfor %}</select></form>{% endif %}
+  </header>
+  {% if people %}
+  <details class="history-coverage"><summary>About this recap{% if coverage|selectattr('error')|list %} · Some contributions could not be loaded{% elif coverage|selectattr('pending')|list %} · Code contributions are still loading{% endif %}</summary>
+    <p class="work-note">Projects and problems are grouped by week. Expand a topic to see its contributions. Assigned-task changes without a known actor are marked as observed progress. Weeks use Europe/Berlin.</p>
+    <p class="work-note">Progress recorded since {{ started_at[:10] if started_at else 'the next successful sync' }}. Code collection starts with the last four weeks; earlier weeks may be incomplete. Only pushed code is visible.</p>
+    {% for source in coverage %}{% if source.error %}<p class="work-note warning-text">{{ source.name }}: code contributions may be incomplete. {{ source.error }}</p>{% elif source.pending %}<p class="work-note">{{ source.name }}: awaiting the first complete code sync.</p>{% endif %}{% if source.unknown %}<p class="work-note">{{ source.name }}: some commits have no linked GitHub author and could not be attributed.</p>{% endif %}{% endfor %}
+  </details>
+  <div id="history-weeks">{% include 'history_weeks.html' %}</div>
+  <p id="history-status" class="work-note" role="status" aria-live="polite"></p>
+  {% else %}<div class="app-notice">Configure team members or set <code>github.username</code> to show weekly work.</div>{% endif %}
+</div>
+{% endblock %}

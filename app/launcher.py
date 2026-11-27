@@ -1,5 +1,6 @@
 """Restart only Dev-Cockpit processes belonging to this checkout."""
 
+import argparse
 import fcntl
 import os
 from pathlib import Path
@@ -36,7 +37,7 @@ def stop_existing():
     roots = [pid for pid, process in snapshot.items()
              if process['cwd'] == ROOT and len(process['command']) == 3
              and Path(os.fsdecode(process['command'][0])).name.startswith('python')
-             and process['command'][1:] == [b'-m', b'app']]
+             and process['command'][1:] in ([b'-m', b'app'], [b'-m', b'app.server'])]
     targets = set(roots)
     while True:
         children = {pid for pid, process in snapshot.items() if process['parent'] in targets}
@@ -81,7 +82,10 @@ def stop_existing():
         sys.exit('Could not stop the previous Dev-Cockpit process. Start cancelled.')
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dev', action='store_true', help='Use the Flask development server')
+    args = parser.parse_args(argv)
     try:
         github_preflight()
         load_config()
@@ -97,8 +101,9 @@ def main():
         stop_existing()
         if os.getpgrp() != os.getpid():
             os.setsid()
-        print('Starting Dev-Cockpit...', flush=True)
-        os.execv(sys.executable, [sys.executable, '-m', 'app'])
+        module = 'app' if args.dev else 'app.server'
+        print(f'Starting Dev-Cockpit ({"Flask development server" if args.dev else "Waitress"})...', flush=True)
+        os.execv(sys.executable, [sys.executable, '-m', module])
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
 import logging
+import json
 import re
 import unicodedata
 import secrets
@@ -14,10 +15,12 @@ from zoneinfo import ZoneInfo
 from flask import Flask, abort, redirect, render_template, request, url_for, jsonify, session as browser_session
 from sqlalchemy import and_, delete, func, or_, select
 from .config import ROOT, load_config
+from .history import record, github_item, event as history_event, weeks, week_start
+from .models import HistoryEvent, HistorySnapshot, HistoryTopic, HistoryProgress
 from .models import ExternalTeamIssue, ExternalTeamSync, Issue, ObservedChange, OTRSObservedChange, OTRSSyncState, OTRSTicket, OTRSTicketStat, Pull, Release, Repository, SyncMeta, UserAvatar, make_session
 from .otrs import OTRSSyncManager, OTRSClient, OTRSError
 from .sync import SyncManager
-from .personal import project_states, work_items, person_project_url
+from .personal import project_states, work_items, person_project_url, project_reference
 from .security import SOURCES as SECURITY_SOURCES, SEVERITIES as SECURITY_SEVERITIES
 from .models import SecurityAlert
 from .models import ZabbixHost, ZabbixProblem, ZabbixSyncState
@@ -366,6 +369,9 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
         with sessions() as db:
             for table in tables:
                 db.execute(delete(table))
+            if provider == 'otrs':
+                for table in (HistoryEvent, HistorySnapshot, HistoryTopic, HistoryProgress):
+                    db.execute(delete(table).where(table.source == 'otrs'))
             key = "account_binding:" + provider
             db.execute(delete(SyncMeta).where(SyncMeta.key == key))
             if binding:
@@ -392,6 +398,8 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
             session.execute(delete(OTRSTicketStat))
             session.execute(delete(OTRSSyncState))
             session.execute(delete(OTRSObservedChange))
+            for table in (HistoryEvent, HistorySnapshot, HistoryTopic, HistoryProgress):
+                session.execute(delete(table).where(table.source == 'otrs'))
         for existing in session.scalars(select(Repository)).all():
             if existing.name not in configured:
                 session.delete(existing)
@@ -405,6 +413,36 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
     otrs_manager = OTRSSyncManager(sessions, otrs_config,
                                    include_responsible=any(person.get("otrs_user") for person in cfg["team"]),
                                    credential_provider=lambda: credentials_for("otrs")) if otrs_enabled else None
+    if otrs_manager:
+        otrs_manager.history_team = cfg['team']
+    # Seed cached dates once, before a sync can replace them.
+    with sessions() as session:
+        if not session.get(SyncMeta, 'history_bootstrapped'):
+            repos = session.scalars(select(Repository)).all()
+            for repo in repos:
+                rows = list(session.scalars(select(Issue).where(Issue.repository_name == repo.name))) + list(session.scalars(select(Pull).where(Pull.repository_name == repo.name)))
+                record(session, 'repository:' + repo.full_name.casefold(), [github_item(row, repo.full_name) for row in rows],
+                       in_progress=cfg['workflow']['values'].get('in_progress'))
+            personal_rows = [row for row in work_items(session, session.scalars(select(Issue)).all(), repos, cfg)
+                             if row.source.startswith('personal:')]
+            for row in personal_rows:
+                person = next(p for p in cfg['team'] if p['github'].casefold() == row.source.removeprefix('personal:'))
+                owner, owner_type, number = project_reference(person, cfg)
+                item = github_item(row, row.full_name, person['github'])
+                record(session, f"personal:{owner_type}:{owner}:{number}:{person['github'].lower()}", [item],
+                       in_progress=cfg['workflow']['values'].get('in_progress'))
+            # Only personal-project observations have a historical person association.
+            # A draft's absent issue number cannot identify it when several drafts exist.
+            for observation in session.scalars(select(ObservedChange).where(ObservedChange.kind == 'workflow')):
+                matches = [row for row in personal_rows if observation.number is not None
+                           and row.source == observation.repository_name and row.number == observation.number
+                           and row.url == observation.url]
+                if len(matches) == 1:
+                    row = matches[0]
+                    item = github_item(row, row.full_name, row.source.removeprefix('personal:'))
+                    history_event(session, item, 'workflow', observation.observed_at, observation.detail, observed=True)
+            session.add(SyncMeta(key='history_bootstrapped', value=datetime.now(timezone.utc).isoformat()))
+            session.commit()
     zabbix_manager = ZabbixSyncManager(sessions, zabbix_config,
                                     credential_provider=lambda: credentials_for("zabbix")) if zabbix_enabled else None
     integration_managers = {"otrs": otrs_manager, "zabbix": zabbix_manager}
@@ -555,6 +593,8 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
                            "assigned_backlog": ordered_issues([i for i in assigned if status(i, "backlog")]),
                            "next": [i for i in assigned if status(i, "ready") or status(i, "backlog")],
                            "prs": [p for p in pulls if p.state == "open" and (p.author or "").lower() == user],
+                           "review_prs": [p for p in pulls if p.state == "open" and (p.author or "").lower() != user
+                                          and user in [r.lower() for r in p.requested_reviewers]],
                            "tickets": [ticket for ticket in tickets if otrs_user_matches(ticket, person.get("otrs_user"))],
                            "external": [i for i in outside if i.login == user and i.repository_name.lower() not in configured_full_names
                                         and f"{i.repository_name.lower()}#{i.number}" not in tracked],
@@ -773,6 +813,43 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
                                authored=authored, reviews=reviews, tickets=tickets,
                                otrs_state=otrs_state,
                                otrs_url=otrs_config["url"].rstrip("/") + "/index.pl" if otrs_manager else None)
+
+    @app.get("/history")
+    def history_page():
+        own_login = cfg.get('github', {}).get('username', '').strip()
+        people = {p['github'].casefold(): p for p in cfg['team']}
+        if own_login and own_login.casefold() not in people:
+            people[own_login.casefold()] = {'github': own_login, 'name': own_login}
+        selected = request.args.get('person', own_login).strip().casefold()
+        if selected and selected not in people:
+            abort(404)
+        current = week_start(datetime.now(timezone.utc))
+        try:
+            start = datetime.strptime(request.args['before'], '%Y-%m-%d').date() if 'before' in request.args else current
+        except ValueError:
+            abort(400)
+        if start.weekday() != 0 or start > current or start.year < 1970:
+            abort(400)
+        names = {repo['full_name'].casefold(): repo['name'] for repo in cfg['repositories']}
+        names.update({'personal:' + p['github'].casefold(): 'Personal · ' + p.get('name', p['github']) for p in cfg['team']})
+        with sessions() as session:
+            rows, next_start = weeks(session, selected, start, people=people, project_names=names)
+            started = session.get(SyncMeta, 'history_started')
+            started_at = started.value if started else None
+            repos = session.scalars(select(Repository)).all()
+            meta = session.get(SyncMeta, 'last_success')
+            coverage = []
+            for repo in cfg['repositories']:
+                state = session.get(SyncMeta, 'history_commits:' + repo['full_name'].casefold())
+                status = json.loads(state.value) if state else {}
+                coverage.append(dict(name=repo['name'], pending=not status.get('last_success'),
+                    error=status.get('error'), unknown=bool(status.get('unknown_authors'))))
+        context = dict(weeks=rows, next_start=next_start, person=people.get(selected),
+            selected=selected, people=sorted(people.values(), key=team_sort_key), own_login=own_login,
+            started_at=started_at, coverage=coverage)
+        if request.args.get('partial') == '1':
+            return render_template('history_weeks.html', **context)
+        return render_template('history.html', **common(repos, meta), **context)
 
     @app.get("/issues")
     def issues_page():

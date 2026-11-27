@@ -13,6 +13,7 @@ import requests
 from sqlalchemy import delete, select
 
 from .accounts import AccountSyncMixin
+from .history import record, otrs_items
 from .models import OTRSObservedChange, OTRSSyncState, OTRSTicket, OTRSTicketStat
 
 LOG = logging.getLogger(__name__)
@@ -320,6 +321,7 @@ class OTRSSyncManager(AccountSyncMixin):
                 baseline_exists = state.last_success is not None and all(row.queue_id is not None for row in previous.values())
                 if baseline_exists:
                     session.add_all(detect_ticket_changes(previous, rows, self.config, attempted))
+                record(session, 'otrs', otrs_items(rows.values(), self.config, getattr(self, 'history_team', [])), attempted)
                 session.execute(delete(OTRSTicket))
                 session.add_all(OTRSTicket(**{key: value for key, value in row.items() if key != "closed_at"})
                                 for row in active_rows)

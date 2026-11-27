@@ -665,3 +665,49 @@ if (visitFeed) {
   }
   renderVisitFeed();
 }
+
+// Append complete calendar weeks; the link also works without JavaScript.
+{
+  const container = document.getElementById('history-weeks');
+  const status = document.getElementById('history-status');
+  if (container) {
+    let loading = false;
+    let observer;
+    async function loadOlder(link) {
+      if (loading) return;
+      loading = true;
+      observer?.disconnect();
+      status.textContent = 'Loading older weeks…';
+      link.setAttribute('aria-disabled', 'true');
+      try {
+        const url = new URL(link.href);
+        url.searchParams.set('partial', '1');
+        const response = await fetch(url, {cache: 'no-store'});
+        if (!response.ok) throw new Error('History request failed');
+        const fragment = document.createElement('template');
+        fragment.innerHTML = await response.text();
+        link.remove();
+        container.append(fragment.content);
+        status.textContent = '';
+        loading = false;
+        observeMore();
+      } catch (_) {
+        status.textContent = 'Could not load older weeks. Choose “Load older weeks” to retry.';
+        link.removeAttribute('aria-disabled');
+        loading = false;
+      }
+    }
+    function observeMore() {
+      const link = container.querySelector('.history-more');
+      if (!link) return;
+      link.addEventListener('click', event => { event.preventDefault(); loadOlder(link); });
+      if ('IntersectionObserver' in window) {
+        observer = new IntersectionObserver(entries => {
+          if (entries.some(entry => entry.isIntersecting)) loadOlder(link);
+        }, {rootMargin: '120px'});
+        observer.observe(link);
+      }
+    }
+    observeMore();
+  }
+}

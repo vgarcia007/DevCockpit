@@ -157,6 +157,55 @@ class ObservedChange(Base):
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
+class HistoryEvent(Base):
+    __tablename__ = "history_events"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String, index=True)
+    identity: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    title: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(String)
+    label: Mapped[str] = mapped_column(String)
+    detail: Mapped[str] = mapped_column(Text)
+    people: Mapped[list] = mapped_column(JSON)
+    observed: Mapped[bool] = mapped_column(Boolean, default=False)
+    actors: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+
+class HistoryTopic(Base):
+    __tablename__ = "history_topics"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String, index=True)
+    identity: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(String)
+    project: Mapped[str] = mapped_column(String)
+    parents: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class HistoryProgress(Base):
+    __tablename__ = "history_progress"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String, index=True)
+    topic_key: Mapped[str] = mapped_column(String, index=True)
+    scope: Mapped[str] = mapped_column(String)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    assigned_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    people: Mapped[list] = mapped_column(JSON)
+    start_known: Mapped[bool] = mapped_column(Boolean)
+    end_reason: Mapped[str | None] = mapped_column(String)
+
+
+class HistorySnapshot(Base):
+    __tablename__ = "history_snapshots"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String, index=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
 class ExternalTeamIssue(Base):
     __tablename__ = "external_team_issues"
     login: Mapped[str] = mapped_column(String, primary_key=True)
@@ -280,6 +329,9 @@ def make_session(database_path):
     engine = create_engine(f"sqlite:///{database_path}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     with engine.begin() as connection:
+        history_columns = {column["name"] for column in inspect(connection).get_columns("history_events")}
+        if "actors" not in history_columns:
+            connection.execute(text("ALTER TABLE history_events ADD COLUMN actors JSON"))
         personal_columns = {column["name"] for column in inspect(connection).get_columns("personal_projects")}
         for column in ("owner", "owner_type"):
             if column not in personal_columns:

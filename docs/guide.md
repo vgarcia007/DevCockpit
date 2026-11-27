@@ -4,6 +4,8 @@ DevCockpit is a local, read-only dashboard. It reads GitHub through your signed-
 
 For installation and a first start, follow the [README](../README.md). Copy [`config.example.yml`](../config.example.yml) to `config.yml`, replace the example values, then run `./start.sh`. Open [http://127.0.0.1:7777](http://127.0.0.1:7777). Keep the terminal running; `Ctrl+C` stops the app. Run `./start.sh` again after configuration changes to restart this checkout.
 
+`start.sh` serves the app with Waitress (one process, four request threads). Use `./start-dev.sh` for the Flask development server. Both scripts support `HOST` and `PORT` and restart this checkout's server when switching modes.
+
 ## GitHub repositories and Projects
 
 Each `repositories` entry needs a unique display `name` and a `url` in `/owner/repo` form. At least one repository is required. Set `github.username` to your own GitHub login for My work and personal filters.
@@ -62,6 +64,20 @@ Team also shows issues assigned to those people in other repositories visible to
 `otrs_user` matches the OTRS **Besitzer** (owner) or **Verantwortlicher** (responsible) login or email; the responsible email's part before `@` can also match. Matching ignores case. Give each person a unique mapping. Add yourself to `team` with `otrs_user` if you want your tickets in My work.
 
 Team cards on Overview and Team use two columns that pack cards vertically without stretching shorter cards. Smaller screens use one column. Team's person search filters these cards.
+
+## Weekly History
+
+**History** (`/history`) answers “Who worked on which projects and problems this week?” It opens with your configured GitHub user; select **Whole team** for a team recap or choose another person. Weeks run Monday–Sunday in Europe/Berlin, newest first. Four weeks load initially; scrolling or **Load older weeks** appends the next four. Existing `/history?person=…` links continue to work.
+
+Each week groups people, projects and topics. A topic has one compact row with its title and contribution types such as **Worked on** or **Reviewed**. Commits, timestamps and contribution counts stay out of the main view. Expand a topic for dated evidence and source links. Multiple commits and reviews do not create multiple topic rows. A topic can appear for several people with each person's own contributions.
+
+Code contributions come from all branches of configured repositories and their PRs, including fork PRs and unmerged work. The first collection covers the last four weeks; changed branch and PR heads are collected during subsequent background GitHub syncs. Commits use their author date and linked GitHub author, never the committer or a guessed name. Only pushed code is visible. Unknown authors and failed or incomplete collection are reported under **About this recap**. Previously saved evidence remains available during failures.
+
+Explicit PR-to-issue links give a topic its issue title. Without a linked issue, the PR title is used. Code without a known PR or issue is grouped as **Other code changes** within its repository; no topic is invented from commit messages or branch names. Commits are deduplicated by repository and SHA; merge commits and identified squash-merge results do not produce an extra code contribution. Reviews are attributed to the actual reviewer, even on somebody else's open PR. Pending reviews and review requests do not count.
+
+Repositories serve as projects, using their configured display names. Personal draft tasks appear under the person's Project; OTRS tickets are grouped by queue. Project and ticket status changes without a known actor are labelled **Progress observed** or **Completion observed**, rather than personal work. Older owner-based History is retained with the same distinction. Reassignments alone do not create a topic in the recap. Ordinary update timestamps, priority changes and CI changes are not contributions.
+
+History persists independently of the notification feed's 30-day retention and survives task reassignment, archival or removal. External assigned issues remain limited to the existing open-issue search; disappearance never proves completion. Earlier weeks may be incomplete. Missing responsible information on a closed OTRS ticket retains its previously known responsible person. Removing/changing an OTRS account or disabling OTRS clears its History together with its cache. Back up `instance/cockpit.sqlite` to preserve History; deleting this database loses accumulated records.
 
 ## Sync and GitHub access
 
@@ -145,6 +161,7 @@ Back up both account files together. If the key is lost or storage damaged, rest
 | --- | --- |
 | **Briefing / Overview** (`/`) | Observed changes, Need attention, team work, Ready issues, recent releases, and repository state. |
 | **My work** | Personal GitHub items and mapped tickets, with a person selector. |
+| **History** | Weekly team recap grouped by person, project and problem, with expandable contribution evidence. |
 | **Now / Team** | Current work and each configured person's assignments. The activity dot indicates In Progress issues in configured Projects; hover or focus for details. |
 | **Issues** | GitHub issues with search and filters, including workflow and priority. |
 | **Pull Requests** | PRs, reviews, and CI status; the filter can hide Dependabot PRs. |

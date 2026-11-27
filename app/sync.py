@@ -4,6 +4,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, select
 from .changes import detect_changes
+from .history import record, github_item
+from .history_sync import sync_history
 from .security import sync_security
 from .personal import sync_projects
 from .github import GitHubCliClient, GitHubError, RateLimitError, project_items, related_issues
@@ -282,6 +284,7 @@ class SyncManager:
                     try:
                         self.sync_repo(client, repo)
                         successes += 1
+                        sync_history(self.sessions, client, repo)
                     except RateLimitError:
                         raise
                     except Exception as exc:
@@ -359,6 +362,7 @@ class SyncManager:
             try:
                 items, incomplete = search_assigned_issues(client, user, limited_get)
                 rows_by_id = {}
+                history_items = []
                 for item in items:
                     repository_url = item.get("repository_url") or ""
                     prefix = "https://api.github.com/repos/"
@@ -367,6 +371,9 @@ class SyncManager:
                     full_name = repository_url[len(prefix):]
                     if full_name.lower() in configured or item.get("state") != "open" or "pull_request" in item:
                         continue
+                    history_items.append(github_item(dict(number=item['number'], title=item['title'],
+                        url=item['html_url'], assignees=[user], author=login(item.get('user')),
+                        state='open', created_at=date(item.get('created_at'))), full_name))
                     rows_by_id[item["id"]] = ExternalTeamIssue(login=user, github_id=item["id"],
                         repository_name=full_name, number=item["number"], title=item["title"],
                         url=item["html_url"], updated_at=date(item["updated_at"]))
@@ -382,6 +389,8 @@ class SyncManager:
                     session.commit()
                 continue
             with self.sessions() as session:
+                if not incomplete:
+                    record(session, 'external:' + user, history_items)
                 session.execute(delete(ExternalTeamIssue).where(ExternalTeamIssue.login == user))
                 session.add_all(rows_by_id.values())
                 state = session.get(ExternalTeamSync, user) or ExternalTeamSync(login=user)
@@ -482,8 +491,24 @@ class SyncManager:
             relations = {}
             warnings.append(f"Issue–PR links unavailable: {exc}")
         pull_rows = []
+        review_retries = {}
+        with self.sessions() as session:
+            retry_ids = {int(m.value) for m in session.scalars(select(SyncMeta).where(SyncMeta.key.like('history_review_retry:%')))}
+            previous_pulls = {p.github_id: p for p in session.scalars(select(Pull).where(Pull.repository_name == repo["name"]))}
         for item in pulls:
             detail, reviews, checks, status = item, [], "Unknown", "known"
+            previous_pull = previous_pulls.get(item["id"])
+            if item["state"] != "open" and previous_pull:
+                reviews = [{"user": {"login": r["author"]}, **r} for r in previous_pull.reviews]
+                if previous_pull.state == "open" or item["id"] in retry_ids:
+                    try:
+                        reviews = list(client.pages(f"{base}/pulls/{item['number']}/reviews"))
+                        review_retries[item["id"]] = False
+                    except GitHubError as exc:
+                        if isinstance(exc, RateLimitError):
+                            raise
+                        review_retries[item["id"]] = True
+                        warnings.append(f"PR #{item['number']} reviews unavailable: {exc}")
             if item["state"] == "open":
                 try:
                     detail = client.get(f"{base}/pulls/{item['number']}")
@@ -540,6 +565,15 @@ class SyncManager:
                 session.add_all(ObservedChange(repository_name=repo["name"], observed_at=sync_time, **change)
                                 for change in changes)
                 session.execute(delete(ObservedChange).where(ObservedChange.observed_at < sync_time - timedelta(days=30)))
+            for pull_id, pending in review_retries.items():
+                retry_key = f'history_review_retry:{pull_id}'
+                if pending:
+                    session.merge(SyncMeta(key=retry_key, value=str(pull_id)))
+                else:
+                    session.execute(delete(SyncMeta).where(SyncMeta.key == retry_key))
+            record(session, 'repository:' + full.casefold(),
+                   [github_item(item, full) for item in issue_rows + pull_rows], sync_time,
+                   in_progress=self.config['workflow']['values'].get('in_progress'), complete=True)
             row.full_name = full
             row.github_url = info["html_url"]
             row.project_number = repo.get("project_number")

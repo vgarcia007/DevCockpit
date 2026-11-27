@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from sqlalchemy import delete, select
 
 from .github import GitHubError, RateLimitError
+from .history import record, github_item
 from .models import Issue, ObservedChange, PersonalProject, PersonalProjectItem
 
 
@@ -165,6 +166,7 @@ def sync_projects(sessions, client, cfg):
             previous = {item.item_id: item for item in session.scalars(select(PersonalProjectItem).where(
                 PersonalProjectItem.login == login))} if state and saved_reference(state) == reference else {}
             replacements = []
+            history_items = []
             for item_id, payload in items.items():
                 old = previous.get(item_id)
                 view = item_view(login, number, person, payload, cfg)
@@ -177,6 +179,13 @@ def sync_projects(sessions, client, cfg):
                         completed = now
                 else:
                     completed = None
+                view.closed_at = completed if view.is_draft else view.closed_at
+                view.history_project = 'personal:' + login if view.is_draft else view.full_name
+                full_name = view.full_name
+                authoritative = next((r for r in cfg['repositories'] if r['full_name'].casefold() == (full_name or '').casefold()), None)
+                if not payload['isArchived']:
+                    history_items.append(github_item(view, full_name, login,
+                        workflow=not (authoritative and authoritative.get('project_number') is not None)))
                 replacements.append(PersonalProjectItem(login=login, item_id=item_id, payload=payload, completed_at=completed))
                 if old and not payload["isArchived"]:
                     old_view = item_view(login, number, person, old.payload, cfg)
@@ -188,6 +197,8 @@ def sync_projects(sessions, client, cfg):
                     for kind, detail in details:
                         session.add(ObservedChange(repository_name=f"personal:{login}", kind=kind,
                             number=view.number, title=view.title, url=view.url, detail=detail, observed_at=now))
+            if not incomplete:
+                record(session, f'personal:{owner_type}:{owner}:{number}:{login}', history_items, now, in_progress=cfg['workflow']['values'].get('in_progress'), complete=True)
             session.execute(delete(PersonalProjectItem).where(PersonalProjectItem.login == login))
             session.add_all(replacements)
             state = state or PersonalProject(login=login, number=number)
