@@ -2,32 +2,23 @@
 
 A local, read-only dashboard for a team's GitHub work. It brings Issues, Projects v2 status, pull requests, reviews, CI checks, and releases into one place. Optional OTRS 5 and Zabbix 7.4 integrations show tickets and application monitoring. DevCockpit does not edit these systems.
 
-![Overview with example data](docs/screenshots/overview.png)
-*Overview with fictional demo data.*
+## Quick start (Linux / WSL)
 
-## What you can do
-
-- See priorities, review requests, failing checks, and current team work across repositories.
-- Open **My work** for your assignments, or switch to another configured team member.
-- Open **History** to see who worked on which projects and problems each week. Commits and reviews are grouped by topic; expand a topic for its evidence.
-- Search and filter issues, PRs, and optional tickets; read release notes on a timeline.
-- Compare weekly issue, merge, release, and ticket activity in **Statistics**.
-- Follow observed changes through the notification bell and a checklist since your last visit.
-- Monitor optional Zabbix applications, including short incidents between syncs.
-
-## What you need
+### Prerequisites
 
 - Python 3.10+ and `venv` on Linux
 - Git and [GitHub CLI (`gh`)](https://cli.github.com/), signed in with an account that can read your repositories
 - Read access to your GitHub Projects v2 if you want workflow status
 
-No GitHub token or `.env` file is needed. OTRS and Zabbix are optional.
+Install and authenticate `gh` in the same environment where you run DevCockpit (inside WSL if you use WSL). No separate GitHub token or `.env` file is needed. OTRS and Zabbix are optional.
 
-## Start on Linux
+### Install and run
 
-On Debian/Ubuntu, install the prerequisites with `sudo apt update && sudo apt install -y git python3 python3-venv gh`.
+On Debian/Ubuntu (including WSL), run:
 
 ```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv gh
 git clone https://github.com/vgarcia007/DevCockpit.git
 cd DevCockpit
 gh auth login
@@ -41,6 +32,19 @@ Open [http://127.0.0.1:7777](http://127.0.0.1:7777). The first sync runs in the 
 `./start.sh` uses the Waitress production WSGI server with four request threads in one process. This keeps background syncs, integration locks, and browser sessions shared. `./start-dev.sh` uses the previous Flask development server. Either script restarts this checkout's running server, including when switching between development and production. Both default to `127.0.0.1:7777`; override the address with `HOST` and `PORT`, for example `PORT=8765 ./start.sh`.
 
 If you enabled OTRS or Zabbix, open **Settings → Accounts** and enter each account. The app verifies and saves it encrypted for future starts. GitHub works while those accounts are still missing.
+
+![Overview with example data](docs/screenshots/overview.png)
+*Overview with fictional demo data.*
+
+## What you can do
+
+- See priorities, review requests, failing checks, and current team work across repositories.
+- Open **My work** for your assignments, or switch to another configured team member.
+- Open **History** to see who worked on which projects and problems each week. Commits and reviews are grouped by topic; expand a topic for its evidence.
+- Search and filter issues, PRs, and optional tickets; read release notes on a timeline.
+- Compare weekly issue, merge, release, and ticket activity in **Statistics**.
+- Follow observed changes through the notification bell and a checklist since your last visit.
+- Monitor optional Zabbix applications, including short incidents between syncs.
 
 ## Configure GitHub
 
