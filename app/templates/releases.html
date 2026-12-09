@@ -1,6 +1,18 @@
 {% extends 'base.html' %}{% from 'ui.html' import icon %}
 {% block title %}Releases · Dev-Cockpit{% endblock %}{% block workbar_title %}Releases{% endblock %}{% block content %}
 <div class="page-heading"><div><h1 class="page-title">Releases</h1><p>Published versions across repositories.</p></div></div>
+<section class="mb-4" aria-labelledby="release-status-heading">
+  <div class="section-head"><div><h2 id="release-status-heading">Latest release by project</h2><p class="section-note">All projects · Published production releases only.</p></div></div>
+  <div class="table-responsive panel p-0"><table class="table table-sm table-hover align-middle mb-0">
+    <thead><tr><th>Project</th><th>Days since last release</th><th>Latest release</th><th>Published</th></tr></thead>
+    <tbody>{% for status in release_statuses %}<tr>
+      <td><a href="{{ url_for('repository_detail', repo=status.repo.name) }}">{{ status.repo.name }}</a></td>
+      <td{% if status.overdue %} class="warning-text"{% endif %}>{% if status.days is not none %}{{ status.days }} day{% if status.days != 1 %}s{% endif %}{% else %}—{% endif %}</td>
+      <td>{% if status.latest %}<a href="{{ status.latest.url }}" target="_blank" rel="noopener noreferrer">{{ status.latest.tag }} {{ icon('external-link') }}</a>{% else %}<span class="text-secondary">No releases</span>{% endif %}</td>
+      <td>{{ status.latest.published_at|date if status.latest else '—' }}</td>
+    </tr>{% else %}<tr><td colspan="4" class="text-secondary">No projects configured.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
 <form data-auto-filter method="get" class="filter-row filter-surface compact-filter"><select name="repo" class="form-select form-select-sm" aria-label="Repository"><option value="">All repositories</option>{% for r in repositories %}<option value="{{ r.name }}" {% if request.args.get('repo') == r.name %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></form>
 <div class="table-responsive panel p-0"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Repository</th><th>Release</th><th>Tag</th><th>Published</th><th>Type</th><th>Link</th></tr></thead><tbody>{% for r in releases %}<tr><td><span class="repo-tag">{{ r.repository_name }}</span></td><td class="table-title">{{ r.name or r.tag }}</td><td>{{ r.tag }}</td><td>{{ r.published_at|date }}</td><td>{% if r.draft %}<span class="priority-label">Draft</span>{% elif r.prerelease %}<span class="priority-label">Prerelease</span>{% else %}<span class="success-text">Production</span>{% endif %}</td><td><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">GitHub {{ icon('external-link') }}</a></td></tr>{% else %}<tr><td colspan="6" class="text-secondary">No releases</td></tr>{% endfor %}</tbody></table></div>
 <section class="release-timeline-section" aria-labelledby="release-timeline-heading">

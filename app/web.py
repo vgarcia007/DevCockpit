@@ -313,6 +313,18 @@ def latest_releases(releases, repository):
     return sorted(items, key=lambda r: r.published_at or r.created_at, reverse=True)[:2]
 
 
+def release_statuses(repositories, releases, now=None):
+    now = now or datetime.now(timezone.utc)
+    statuses = []
+    for repo in sorted(repositories, key=lambda repo: repo.name.casefold()):
+        latest = next(iter(latest_releases(releases, repo.name)), None)
+        elapsed = now - latest.published_at.replace(tzinfo=timezone.utc) if latest else None
+        statuses.append({"repo": repo, "latest": latest,
+                         "days": max(0, elapsed.days) if elapsed is not None else None,
+                         "overdue": elapsed is not None and elapsed > timedelta(days=14)})
+    return statuses
+
+
 def release_timeline(releases):
     """Position published releases on one calendar-scaled, collision-free track."""
     published = sorted((r for r in releases if r.published_at and not r.draft),
@@ -705,10 +717,13 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
                                 if problem.resolved_at is None and
                                 problem.severity >= zabbix_config["attention_min_severity"]] if zabbix_manager else []
         github_attention = lead_attention(open_issues, open_pulls)
+        release_attention = sorted((status for status in release_statuses(repos, releases) if status["overdue"]),
+                                   key=lambda status: status["latest"].published_at)
         return render_template("home.html", **common(repos, meta), attention=github_attention,
             attention_tickets=attention_tickets,
             monitoring_attention=monitoring_attention,
-            attention_count=len(github_attention) + len(attention_tickets) + len(monitoring_attention),
+            release_attention=release_attention,
+            attention_count=len(github_attention) + len(attention_tickets) + len(monitoring_attention) + len(release_attention),
             otrs_url=cfg["otrs"]["url"].rstrip("/") + "/index.pl" if otrs_manager else None,
             observed_changes=changes,
             team=team_data(open_issues, open_pulls), ready=ready, ready_counts=counts,
@@ -981,6 +996,7 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
         repos, _, _, releases, meta = snapshot()
         rows = sorted(filter_repo(releases), key=lambda r: r.published_at or r.created_at, reverse=True)
         return render_template("releases.html", **common(repos, meta), releases=rows,
+                               release_statuses=release_statuses(repos, releases),
                                timeline=release_timeline(rows))
 
     @app.get("/statistics")
