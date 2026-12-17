@@ -163,10 +163,10 @@ Back up both account files together. If the key is lost or storage damaged, rest
 | **My work** | Personal GitHub items and mapped tickets, with a person selector. |
 | **History** | Weekly team recap grouped by person, project and problem, with expandable contribution evidence. |
 | **Now / Team** | Current work and each configured person's assignments. The activity dot indicates In Progress issues in configured Projects; hover or focus for details. |
-| **Issues** | GitHub issues with search and filters, including workflow and priority. |
+| **Issues** | GitHub issues with search and filters, including workflow and priority and the **Pending release** filter. |
 | **Pull Requests** | PRs, reviews, and CI status; the filter can hide Dependabot PRs. |
 | **Repositories** | Repository summaries and Project links. |
-| **Releases** | Published releases and a timeline; select a release to read its notes. |
+| **Releases** | Published releases and a timeline; select a release to read its notes. *Latest release by project* includes the pending issue count per repository. |
 | **Statistics** | Weekly activity across repositories, plus optional OTRS ticket counts. |
 | **Search** | Cached issues and PRs, plus a separate ticket section when enabled. |
 | **Brief** (`/brief`) | A compact text summary. **Copy as prompt** copies [`brief_prompt.txt`](../brief_prompt.txt) and the summary; it sends nothing to an AI service. |
@@ -200,6 +200,17 @@ Weeks run Monday through Sunday in Europe/Berlin time. Statistics counts created
 By default, only configured repositories with a Project are included. Switch to **All configured repositories** to also include repositories without a Project; this does not include other repositories found through person assignments. Previous/next controls select a week.
 
 When OTRS is enabled, its configured queues contribute created and closed ticket counts independently of the GitHub repository filter. `excluded_states` also defines which ticket statuses count as closed. Tickets without a closure date cannot be assigned to a closure week; the page reports these separately. Counts reflect the latest synced records, not an immutable audit log; reopened issues or changed source records can change past counts.
+
+### Pending release issues
+
+**Pending release** counts issues whose work is merged but not yet shipped. An issue qualifies when it is closed as completed, a linked pull request was merged into the repository's default branch, and that merge is not contained in any published release. DevCockpit derives this from release tags, commits, pull requests, and GitHub's issue links; it needs no labels, Project fields, or workflows.
+
+The evaluation resolves the newest published release's tag to a commit and compares it with the default branch: only merge commits reachable from the branch beyond that tag are pending, so the check is commit-based rather than date-based. Drafts and prereleases are ignored. When a release containing the changes is published, the issues leave the evaluation on the next sync. Without any published release, all merged default-branch changes count as pending.
+
+- **Releases** → *Latest release by project* shows a **Pending Issues** column per repository. A nonzero count links to the Issues view pre-filtered to that repository's pending issues.
+- **Issues** offers the **Pending release** filter, also available as a quick link. It combines with the existing repository, status, priority, and other filters; for example, `/issues?repo=ServicePortal&pending_release=1` opens one repository's pending issues directly.
+
+Both views use the same evaluation, so the Releases count and the Issues filter always agree. Where DevCockpit cannot determine the answer — for example an unresolvable release tag, a release tag that diverged from the default branch, or unavailable issue–PR links — the Releases table shows a dash with the reason on hover instead of a possibly wrong count. Issues without an explicit link to a merged pull request are not counted.
 
 ## Troubleshooting and local use
 

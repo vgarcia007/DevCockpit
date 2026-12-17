@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from sqlalchemy import delete, select
 from .changes import detect_changes
 from .history import record, github_item
@@ -86,7 +87,8 @@ def issue_data(item, repo_name, project, project_state, fields, cfg, priority_va
             priority_value, priority_state = project_item["priority"], "known"
     return dict(
         github_id=item["id"], repository_name=repo_name, number=item["number"], title=item["title"],
-        body=item.get("body"), url=item["html_url"], state=item["state"], author=login(item.get("user")),
+        body=item.get("body"), url=item["html_url"], state=item["state"], state_reason=item.get("state_reason"),
+        author=login(item.get("user")),
         assignees=names(item.get("assignees")), labels=[x["name"] for x in item.get("labels", [])],
         milestone=(item.get("milestone") or {}).get("title"), created_at=date(item["created_at"]),
         updated_at=date(item["updated_at"]), closed_at=date(item.get("closed_at")),
@@ -112,6 +114,7 @@ def pull_data(item, detail, reviews, checks, status, related, repo_name):
         created_at=date(item["created_at"]), updated_at=date(item["updated_at"]),
         closed_at=date(item.get("closed_at")), merged_at=date(merged_at),
         base_branch=item["base"]["ref"], head_branch=item["head"]["ref"], head_sha=item["head"]["sha"],
+        merge_commit_sha=item.get("merge_commit_sha"),
         mergeable=detail.get("mergeable"), mergeable_state=detail.get("mergeable_state"),
         ci_state=checks, review_state=review_state({**item, "merged_at": merged_at}, reviews, requested) if status == "known" else "Unknown",
         related_issues=related,
@@ -186,6 +189,51 @@ def issue_field_priorities(client, issues, field):
                          if value and (value.get("field") or {}).get("name") == field), None)
         result[node_id] = (selected, "known" if selected is not None else "no_priority")
     return result
+
+
+def release_commit_range(client, base, tag_sha, branch):
+    """Return the comparison status and the commits reachable from branch beyond the tag."""
+    commits, page = [], 1
+    while True:
+        response = client.get(f"{base}/compare/{tag_sha}...{quote(branch, safe='')}", per_page=250, page=page)
+        if not isinstance(response, dict):
+            raise GitHubError("Unexpected GitHub compare response")
+        batch = response.get("commits") or []
+        commits.extend(batch)
+        if len(commits) >= int(response.get("total_commits") or 0) or not batch:
+            return response.get("status"), commits
+        page += 1
+
+
+def pending_release_state(client, base, pulls, releases, default_branch, tag_commits):
+    """Identify merged default-branch PRs whose changes no published release contains.
+
+    Returns {"state": "ok", "reason", "pending_pulls"} when the question can be answered from
+    release tags and commits, otherwise {"state": "unknown", "reason"}. Without a published
+    release, every merged default-branch change is still pending.
+    """
+    candidates = [p for p in pulls if p.get("merged_at") and p.get("merge_commit_sha")
+                  and (p.get("base") or {}).get("ref") == default_branch]
+    published = [r for r in releases if r.get("published_at") and not r.get("draft") and not r.get("prerelease")]
+    if not published:
+        return {"state": "ok", "reason": "no_release", "pending_pulls": [p["number"] for p in candidates]}
+    if not tag_commits:
+        return {"state": "unknown", "reason": "Release tag commits are unavailable."}
+    latest = max(published, key=lambda r: r["published_at"])
+    tag_sha = tag_commits.get(latest["tag_name"])
+    if not tag_sha:
+        return {"state": "unknown", "reason": f"Release tag {latest['tag_name']} could not be resolved to a commit."}
+    try:
+        status, commits = release_commit_range(client, base, tag_sha, default_branch)
+    except GitHubError as exc:
+        return {"state": "unknown", "reason": f"Commit comparison unavailable: {exc}"}
+    if status == "ahead":
+        shas = {commit.get("sha") for commit in commits if commit.get("sha")}
+        return {"state": "ok", "reason": None,
+                "pending_pulls": [p["number"] for p in candidates if p["merge_commit_sha"] in shas]}
+    if status in ("identical", "behind"):
+        return {"state": "ok", "reason": None, "pending_pulls": []}
+    return {"state": "unknown", "reason": f"Release tag {latest['tag_name']} diverged from the {default_branch} branch."}
 
 
 class SyncManager:
@@ -483,13 +531,28 @@ class SyncManager:
         for item in issues:
             priority, pstate = issue_priorities.get(item.get("node_id"), (None, "unavailable"))
             issue_rows.append(issue_data(item, repo["name"], project, project_state, fields, self.config, priority, pstate))
+        tag_commits = None
         try:
-            relations = related_issues(client, [p for p in pulls if p["state"] == "open"])
+            tag_commits = {tag["name"]: tag["commit"]["sha"]
+                           for tag in client.pages(f"{base}/tags") if (tag.get("commit") or {}).get("sha")}
+        except GitHubError as exc:
+            if isinstance(exc, RateLimitError):
+                raise
+            tag_commits = None
+            warnings.append(f"Release tag commits unavailable: {exc}")
+        pending_release = pending_release_state(client, base, pulls, releases, info.get("default_branch") or "main", tag_commits)
+        pending_numbers = set(pending_release.get("pending_pulls") or [])
+        try:
+            relations = related_issues(client, [p for p in pulls if p["state"] == "open"] +
+                                       [p for p in pulls if p["number"] in pending_numbers])
         except GitHubError as exc:
             if isinstance(exc, RateLimitError):
                 raise
             relations = {}
             warnings.append(f"Issue–PR links unavailable: {exc}")
+            if pending_release["state"] == "ok":
+                # Without the issue links, merged PRs cannot be attributed to issues.
+                pending_release = {"state": "unknown", "reason": "Issue–PR links are unavailable; pending issues cannot be determined."}
         pull_rows = []
         review_retries = {}
         with self.sessions() as session:
@@ -580,6 +643,7 @@ class SyncManager:
             row.project_state = project_state
             row.error = "; ".join(dict.fromkeys(warnings)) or None
             row.last_sync = sync_time
+            row.pending_release = {**pending_release, "evaluated_at": sync_time.isoformat()}
             for model, rows in ((Issue, issue_rows), (Pull, pull_rows), (Release, release_rows)):
                 session.execute(delete(model).where(model.repository_name == repo["name"]))
                 session.add_all(model(**data) for data in rows)

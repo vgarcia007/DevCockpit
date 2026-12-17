@@ -42,6 +42,7 @@ If you enabled OTRS or Zabbix, open **Settings → Accounts** and enter each acc
 - Open **My work** for your assignments, or switch to another configured team member.
 - Open **History** to see who worked on which projects and problems each week. Commits and reviews are grouped by topic; expand a topic for its evidence.
 - Search and filter issues, PRs, and optional tickets; read release notes on a timeline.
+- See which completed issues are merged but not yet part of a published release: **Releases** counts pending issues per project, and **Issues** filters them with the **Pending release** filter.
 - Compare weekly issue, merge, release, and ticket activity in **Statistics**.
 - Follow observed changes through the notification bell and a checklist since your last visit.
 - Monitor optional Zabbix applications, including short incidents between syncs.

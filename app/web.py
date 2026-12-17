@@ -325,6 +325,44 @@ def release_statuses(repositories, releases, now=None):
     return statuses
 
 
+def pending_release_sets(repositories):
+    """Merged-PR numbers awaiting a release per repository; None where evaluation is unavailable."""
+    sets = {}
+    for repo in repositories:
+        data = getattr(repo, "pending_release", None)
+        sets[repo.name] = set(data.get("pending_pulls") or []) if isinstance(data, dict) and data.get("state") == "ok" else None
+    return sets
+
+
+def is_pending_release_issue(issue, pending_sets):
+    """Closed as completed and linked to a merged PR whose changes no published release contains."""
+    if issue.state != "closed" or getattr(issue, "state_reason", None) != "completed":
+        return False
+    for ref in issue.related_pulls or []:
+        if ref.get("state") != "merged":
+            continue
+        numbers = pending_sets.get(ref.get("repository") or issue.repository_name)
+        if numbers is not None and ref.get("number") in numbers:
+            return True
+    return False
+
+
+def pending_release_counts(issues, repositories):
+    """Pending issue counts per repository, shared by the Releases table and the Issues filter."""
+    sets = pending_release_sets(repositories)
+    counts = {}
+    for repo in repositories:
+        data = getattr(repo, "pending_release", None)
+        counts[repo.name] = {"available": sets[repo.name] is not None,
+                             "reason": data.get("reason") if isinstance(data, dict) else None,
+                             "count": 0}
+    for issue in issues:
+        entry = counts.get(issue.repository_name)
+        if entry and entry["available"] and is_pending_release_issue(issue, sets):
+            entry["count"] += 1
+    return counts
+
+
 def release_timeline(releases):
     """Position published releases on one calendar-scaled, collision-free track."""
     published = sorted((r for r in releases if r.published_at and not r.draft),
@@ -870,12 +908,17 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
     def issues_page():
         repos, issues, _, _, meta = snapshot()
         rows = filter_repo(issues)
+        pending = request.args.get("pending_release") == "1"
+        pending_sets = pending_release_sets(repos) if pending else None
         for param, fn in (("status", lambda i: workflow_label(i)), ("priority", lambda i: priority_label(i)),
                           ("state", lambda i: i.state), ("member", lambda i: ",".join(i.assignees)),
                           ("label", lambda i: ",".join(i.labels))):
-            value = request.args.get(param, "open" if param == "state" else "")
+            default = ("closed" if pending else "open") if param == "state" else ""
+            value = request.args.get(param, default)
             if value:
                 rows = [i for i in rows if value.lower() in fn(i).lower()]
+        if pending:
+            rows = [i for i in rows if is_pending_release_issue(i, pending_sets)]
         if request.args.get("unassigned") == "1":
             rows = [i for i in rows if not i.assignees]
         q = request.args.get("q", "").lower().strip()
@@ -886,7 +929,8 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
             rows = ordered_issues(rows)
         else:
             rows = sorted(rows, key=lambda i: getattr(i, "created_at" if sort == "created" else "updated_at"), reverse=True)
-        return render_template("issues.html", **common(repos, meta), issues=rows, cfg=cfg)
+        return render_template("issues.html", **common(repos, meta), issues=rows, cfg=cfg,
+                               state_default="closed" if pending else "open")
 
     @app.get("/vulnerabilities")
     def vulnerabilities_page():
@@ -993,10 +1037,11 @@ def create_app(config_path=None, database_path=None, auto_sync=True, credential_
 
     @app.get("/releases")
     def releases_page():
-        repos, _, _, releases, meta = snapshot()
+        repos, issues, _, releases, meta = snapshot()
         rows = sorted(filter_repo(releases), key=lambda r: r.published_at or r.created_at, reverse=True)
         return render_template("releases.html", **common(repos, meta), releases=rows,
                                release_statuses=release_statuses(repos, releases),
+                               pending=pending_release_counts(issues, repos),
                                timeline=release_timeline(rows))
 
     @app.get("/statistics")

@@ -20,6 +20,7 @@ class Repository(Base):
     project_state: Mapped[str] = mapped_column(String, default="unavailable")
     error: Mapped[str | None] = mapped_column(Text)
     last_sync: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pending_release: Mapped[dict | None] = mapped_column(JSON)
     issues: Mapped[list["Issue"]] = relationship(back_populates="repository", cascade="all, delete-orphan")
     pulls: Mapped[list["Pull"]] = relationship(back_populates="repository", cascade="all, delete-orphan")
     releases: Mapped[list["Release"]] = relationship(back_populates="repository", cascade="all, delete-orphan")
@@ -62,6 +63,7 @@ class Issue(Base):
     body: Mapped[str | None] = mapped_column(Text)
     url: Mapped[str] = mapped_column(String)
     state: Mapped[str] = mapped_column(String, index=True)
+    state_reason: Mapped[str | None] = mapped_column(String)
     author: Mapped[str | None] = mapped_column(String)
     assignees: Mapped[list] = mapped_column(JSON, default=list)
     labels: Mapped[list] = mapped_column(JSON, default=list)
@@ -100,6 +102,7 @@ class Pull(Base):
     base_branch: Mapped[str] = mapped_column(String)
     head_branch: Mapped[str] = mapped_column(String)
     head_sha: Mapped[str] = mapped_column(String)
+    merge_commit_sha: Mapped[str | None] = mapped_column(String)
     mergeable: Mapped[bool | None] = mapped_column(Boolean)
     mergeable_state: Mapped[str | None] = mapped_column(String)
     ci_state: Mapped[str] = mapped_column(String, default="Unknown")
@@ -340,6 +343,12 @@ def make_session(database_path):
             connection.execute(text("ALTER TABLE zabbix_problems ADD COLUMN resolved_at DATETIME"))
         if "body" not in {column["name"] for column in inspect(connection).get_columns("releases")}:
             connection.execute(text("ALTER TABLE releases ADD COLUMN body TEXT"))
+        if "state_reason" not in {column["name"] for column in inspect(connection).get_columns("issues")}:
+            connection.execute(text("ALTER TABLE issues ADD COLUMN state_reason VARCHAR"))
+        if "merge_commit_sha" not in {column["name"] for column in inspect(connection).get_columns("pulls")}:
+            connection.execute(text("ALTER TABLE pulls ADD COLUMN merge_commit_sha VARCHAR"))
+        if "pending_release" not in {column["name"] for column in inspect(connection).get_columns("repositories")}:
+            connection.execute(text("ALTER TABLE repositories ADD COLUMN pending_release JSON"))
         if "queue_id" not in {column["name"] for column in inspect(connection).get_columns("otrs_tickets")}:
             connection.execute(text("ALTER TABLE otrs_tickets ADD COLUMN queue_id INTEGER"))
             connection.execute(text("CREATE INDEX IF NOT EXISTS ix_otrs_tickets_queue_id ON otrs_tickets (queue_id)"))

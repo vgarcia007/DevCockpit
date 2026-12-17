@@ -4,13 +4,14 @@
 <section class="mb-4" aria-labelledby="release-status-heading">
   <div class="section-head"><div><h2 id="release-status-heading">Latest release by project</h2><p class="section-note">All projects · Published production releases only.</p></div></div>
   <div class="table-responsive panel p-0"><table class="table table-sm table-hover align-middle mb-0">
-    <thead><tr><th>Project</th><th>Days since last release</th><th>Latest release</th><th>Published</th></tr></thead>
-    <tbody>{% for status in release_statuses %}<tr>
+    <thead><tr><th>Project</th><th>Days since last release</th><th>Latest release</th><th>Published</th><th>Pending Issues</th></tr></thead>
+    <tbody>{% for status in release_statuses %}{% set entry = pending.get(status.repo.name) %}{% set note = 'Merged on the default branch but not yet part of a published release.' %}{% if entry and entry.available and entry.reason == 'no_release' %}{% set note = 'No published release yet; merged changes on the default branch are still pending.' %}{% elif not (entry and entry.available) %}{% set note = entry.reason if entry and entry.reason else 'Pending release data is not available yet.' %}{% endif %}<tr>
       <td><a href="{{ url_for('repository_detail', repo=status.repo.name) }}">{{ status.repo.name }}</a></td>
       <td{% if status.overdue %} class="warning-text"{% endif %}>{% if status.days is not none %}{{ status.days }} day{% if status.days != 1 %}s{% endif %}{% else %}—{% endif %}</td>
       <td>{% if status.latest %}<a href="{{ status.latest.url }}" target="_blank" rel="noopener noreferrer">{{ status.latest.tag }} {{ icon('external-link') }}</a>{% else %}<span class="text-secondary">No releases</span>{% endif %}</td>
       <td>{{ status.latest.published_at|date if status.latest else '—' }}</td>
-    </tr>{% else %}<tr><td colspan="4" class="text-secondary">No projects configured.</td></tr>{% endfor %}</tbody>
+      <td>{% if entry and entry.available %}{% if entry.count %}<a href="{{ url_for('issues_page', repo=status.repo.name, pending_release=1) }}" title="{{ note }}">{{ entry.count }}</a>{% else %}<span class="zero-value">0</span>{% endif %}{% else %}<span class="zero-value" title="{{ note }}">—</span>{% endif %}</td>
+    </tr>{% else %}<tr><td colspan="5" class="text-secondary">No projects configured.</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 <form data-auto-filter method="get" class="filter-row filter-surface compact-filter"><select name="repo" class="form-select form-select-sm" aria-label="Repository"><option value="">All repositories</option>{% for r in repositories %}<option value="{{ r.name }}" {% if request.args.get('repo') == r.name %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></form>

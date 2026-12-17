@@ -674,6 +674,10 @@ def api_handler(request):
         return CliResponse(200, json=[{"id": 30, "name": "v1", "tag_name": "v1", "html_url": "https://github.com/acme/one/releases/tag/v1",
             "created_at": released, "published_at": released, "body": "Changes:\n<script>alert(1)</script>",
             "draft": False, "prerelease": False, "author": {"login": "alice"}}])
+    if path == "/repos/acme/one/tags":
+        return CliResponse(200, json=[{"name": "v1", "commit": {"sha": "t1"}}])
+    if path.startswith("/repos/acme/one/compare/"):
+        return CliResponse(200, json={"status": "ahead", "total_commits": 1, "commits": [{"sha": "c1"}]})
     raise AssertionError(path)
 
 
